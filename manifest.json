@@ -1,0 +1,16 @@
+{
+  "name": "StartNow",
+  "short_name": "StartNow",
+  "description": "Stop Delaying. Start Living.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f8f0ec",
+  "theme_color": "#16A36A",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
