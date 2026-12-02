@@ -360,7 +360,18 @@ function sanitizeState(raw){
 const userKey = () => 'startnow.v2.u.' + S.user.id;
 function saveUser(){
   if (!S.user) return;
-  store.set(userKey(), {tasks:S.tasks, logs:S.logs, favs:S.favs, dayClose:S.dayClose, lastActive:S.lastActive});
+  const payload = {tasks:S.tasks, logs:S.logs, favs:S.favs, dayClose:S.dayClose, lastActive:S.lastActive};
+  store.set(userKey(), payload);
+  sb.from('user_data').upsert({user_id: S.user.id, data: payload}).then(({error}) => {
+    if (error) showToast(S.lang === 'ar' ? 'تعذّر حفظ البيانات على الخادم: ' + error.message : 'Could not save to server: ' + error.message);
+  });
+}
+async function loadRemote(){
+  try {
+    const {data, error} = await sb.from('user_data').select('data').eq('user_id', S.user.id).maybeSingle();
+    if (error || !data || !data.data) return;
+    Object.assign(S, sanitizeState(data.data));
+  } catch(e){}
 }
 function loadUser(){
   const d = sanitizeState(store.get(userKey()));
@@ -397,7 +408,7 @@ async function must(promise){
 async function fn(body){
   const {data, error} = await sb.functions.invoke('admin', {body});
   if (error){
-    let msg = t('errGeneric');
+    let msg = t('errGeneric') + ' (' + error.message + ')';
     try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch(e){}
     throw new Error(msg);
   }
@@ -1259,7 +1270,7 @@ document.addEventListener('submit', async (e) => {
       S.busy = false;
       S.token = j.token; S.user = j.user;
       store.set('startnow.v2.token', j.token);
-      loadUser(); afterLogin();
+      loadUser(); await loadRemote(); afterLogin();
       S.tab = 'home';
       await loadQuotes();
       render(); return;
@@ -1368,7 +1379,7 @@ async function boot(){
     try {
       const j = await api('me');
       S.user = j.user;
-      loadUser(); afterLogin();
+      loadUser(); await loadRemote(); afterLogin();
       await loadQuotes();
       render();
     } catch(e){

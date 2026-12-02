@@ -19,9 +19,13 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
   try {
-    const url = Deno.env.get('SUPABASE_URL')!;
-    const anon = Deno.env.get('SUPABASE_ANON_KEY')!;
-    const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const url = Deno.env.get('SUPABASE_URL') ?? '';
+    // أسماء المفاتيح تختلف بين المشاريع القديمة والجديدة، لذلك نقرأ الاسمين
+    const anon = Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('SUPABASE_PUBLISHABLE_KEY') ?? '';
+    const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_SECRET_KEY') ?? '';
+    if (!url || !anon || !service) {
+      return json({ error: 'إعدادات الخادم ناقصة: مفاتيح الدالة غير موجودة' }, 500);
+    }
 
     // 1) من المتصل؟ نستخدم توكن المستخدم نفسه
     const userClient = createClient(url, anon, {
