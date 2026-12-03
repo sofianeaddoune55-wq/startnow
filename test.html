@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>اختبار StartNow</title>
+<style>
+body{font-family:system-ui,sans-serif;padding:16px;line-height:1.7;max-width:640px;margin:0 auto}
+input{padding:10px;width:100%;margin:6px 0;font-size:16px;box-sizing:border-box}
+button{padding:12px 16px;font-size:16px;margin:6px 0;width:100%}
+pre{white-space:pre-wrap;background:#f3f3f3;padding:12px;border-radius:8px;direction:rtl;text-align:right;font-size:14px;min-height:120px}
+</style></head><body>
+<h3>اختبار الباك اند خطوة بخطوة</h3>
+<p>اكتب بيانات حساب المسؤول هنا. لا تُرسَل إليّ، والصفحة تعمل داخل متصفحك فقط.</p>
+<input id="u" placeholder="اسم المستخدم" value="admin">
+<input id="p" type="password" placeholder="كلمة المرور">
+<button id="go">ابدأ الاختبار</button>
+<pre id="out"></pre>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.110.1/dist/umd/supabase.js"></script>
+<script>
+const SUPABASE_URL = 'https://poaxwsowadmgvyoqzsfl.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_sB6UtVt5FRzTNCh_YbymOg_f4bTs_ys';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {auth:{persistSession:false}});
+const out = document.getElementById('out');
+const log = (s) => { out.textContent += s + '\n'; };
+const errText = async (e) => { let m = e.message; try { m = (await e.context.json()).error || m; } catch(x){} return m; };
+
+document.getElementById('go').onclick = async () => {
+  out.textContent = '';
+  const u = document.getElementById('u').value.trim().toLowerCase();
+  const p = document.getElementById('p').value;
+
+  // 1) تسجيل الدخول
+  let r = await sb.auth.signInWithPassword({email: u + '@startnow.app', password: p});
+  if (r.error) { log('❌ 1 تسجيل الدخول: ' + r.error.message); return; }
+  log('✅ 1 تسجيل الدخول نجح');
+  const uid = r.data.user.id;
+
+  // 2) الملف الشخصي والدور
+  r = await sb.from('profiles').select('role,disabled').eq('id', uid).maybeSingle();
+  if (r.error) log('❌ 2 قراءة الملف الشخصي: ' + r.error.message);
+  else if (!r.data) log('❌ 2 لا يوجد ملف شخصي لهذا الحساب في جدول profiles');
+  else log('✅ 2 الملف الشخصي موجود، الدور: ' + r.data.role);
+
+  // 3) قراءة البيانات الحالية (لنعيدها بعد الاختبار)
+  const before = await sb.from('user_data').select('data').eq('user_id', uid).maybeSingle();
+  if (before.error) log('❌ 3 قراءة user_data: ' + before.error.message);
+  else log('✅ 3 قراءة user_data نجحت' + (before.data ? ' (توجد بيانات محفوظة)' : ' (لا توجد بيانات بعد)'));
+
+  // 4) كتابة واسترجاع بيانات تجريبية
+  const test = {test: Date.now()};
+  r = await sb.from('user_data').upsert({user_id: uid, data: test});
+  if (r.error) log('❌ 4 حفظ user_data: ' + r.error.message);
+  else {
+    const back = await sb.from('user_data').select('data').eq('user_id', uid).maybeSingle();
+    if (back.error) log('❌ 4 استرجاع user_data: ' + back.error.message);
+    else if (back.data && back.data.data && back.data.data.test) log('✅ 4 الحفظ والاسترجاع نجحا');
+    else log('❌ 4 الحفظ لم يظهر عند الاسترجاع (ربما سياسة RLS تمنع القراءة)');
+  }
+
+  // 5) دالة الإدارة: قائمة الحسابات
+  let f = await sb.functions.invoke('admin', {body: {action: 'list_users'}});
+  if (f.error) log('❌ 5 دالة admin (قائمة الحسابات): ' + await errText(f.error));
+  else log('✅ 5 دالة admin تعمل، عدد الحسابات: ' + ((f.data.users || []).length));
+
+  // 6) دالة الإدارة: إنشاء حساب تجريبي
+  const tn = 'test' + Math.floor(Math.random() * 100000);
+  f = await sb.functions.invoke('admin', {body: {action: 'create_user', username: tn, display_name: 'اختبار', password: 'Test12345', role: 'user'}});
+  if (f.error) log('❌ 6 إنشاء حساب: ' + await errText(f.error));
+  else if (f.data && f.data.error) log('❌ 6 إنشاء حساب: ' + f.data.error);
+  else log('✅ 6 تم إنشاء حساب تجريبي: ' + tn + ' (احذفه لاحقاً من Users)');
+
+  // إعادة البيانات الأصلية كما كانت
+  if (before.data && before.data.data) await sb.from('user_data').upsert({user_id: uid, data: before.data.data});
+  else await sb.from('user_data').delete().eq('user_id', uid);
+  log('— انتهى الاختبار، وأُعيدت بياناتك الأصلية —');
+  await sb.auth.signOut();
+};
+</script></body></html>
