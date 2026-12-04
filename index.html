@@ -357,7 +357,7 @@ function sanitizeTask(x){
 function sanitizeState(raw){
   const empty = {tasks:[], logs:[], favs:[], dayClose:null, lastActive:null, savedAt:0};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return empty;
-  for (const k of ['__proto__','constructor','prototype']) if (k in raw) return empty;
+  for (const k of ['__proto__','constructor','prototype']) if (Object.prototype.hasOwnProperty.call(raw, k)) return empty;
   const tasks = (Array.isArray(raw.tasks) ? raw.tasks : []).slice(0,500).map(sanitizeTask).filter(Boolean);
   const logs = (Array.isArray(raw.logs) ? raw.logs : []).slice(-2000).filter(l =>
       l && typeof l === 'object' && ['done','barrier','session'].includes(l.type) && isKey(l.date)
