@@ -918,6 +918,35 @@ function viewRoomDetail(){
   </div>`;
 }
 
+// منحنى العادة: عدد المهام المنجزة لكل يوم خلال آخر 15 يوماً (SVG بلا مكتبات)
+function habitChart(){
+  const today = dayKey(new Date());
+  const keys = Array.from({length:15}, (_, i) => addDays(today, i - 14));
+  const counts = keys.map(k => S.logs.filter(l => l.type === 'done' && l.date === k).length);
+  const max = Math.max(1, ...counts);
+  const W = 320, H = 150, P = 18;
+  const xs = (i) => P + i * (W - 2*P) / 14;
+  const ys = (v) => H - P - (v / max) * (H - 2*P);
+  const pts = counts.map((v, i) => `${xs(i).toFixed(1)},${ys(v).toFixed(1)}`).join(' ');
+  const area = `${xs(0).toFixed(1)},${H-P} ${pts} ${xs(14).toFixed(1)},${H-P}`;
+  const dots = counts.map((v, i) => `<circle cx="${xs(i).toFixed(1)}" cy="${ys(v).toFixed(1)}" r="3.5" fill="#16A36A"><title>${Number(keys[i].slice(-2))}: ${v}</title></circle>`).join('');
+  const labels = keys.map((k, i) => (i % 2 === 0 || i === 14) ? `<text x="${xs(i).toFixed(1)}" y="${H-3}" font-size="9" text-anchor="middle" fill="currentColor" opacity=".6">${Number(k.slice(-2))}</text>` : '').join('');
+  const active = counts.filter(c => c > 0).length;
+  const title = S.lang === 'ar' ? 'منحنى العادة (15 يوماً)' : 'Habit curve (15 days)';
+  const sub = S.lang === 'ar' ? `أنجزت مهاماً في ${active} من 15 يوماً` : `Completed tasks on ${active} of 15 days`;
+  return `
+  <section class="card" style="margin-bottom:14px">
+    <div class="section-h" style="margin-top:0"><h2>${title}</h2></div>
+    <div class="small muted" style="margin-bottom:8px">${sub}</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${title}" style="max-width:100%;height:auto;color:inherit">
+      <line x1="${P}" y1="${H-P}" x2="${W-P}" y2="${H-P}" stroke="currentColor" stroke-opacity=".2"/>
+      <polygon points="${area}" fill="#16A36A" fill-opacity=".15"/>
+      <polyline points="${pts}" fill="none" stroke="#16A36A" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+      ${dots}${labels}
+    </svg>
+  </section>`;
+}
+
 function viewTasks(){
   const days = [0,1,2,3,4,5,6].map(i => addDays(dayKey(new Date()), i));
   const view = S.dayView || dayKey(new Date());
@@ -937,6 +966,7 @@ function viewTasks(){
   </div>
   ${renderTaskList(list)}
   <button class="btn ghost" data-a="add-task" style="margin-bottom:18px">+ ${t('addTask')}</button>
+  ${habitChart()}
   <div class="section-h"><h2>${t('insights')}</h2></div>
   <section class="card small">${insText}</section>`;
 }
