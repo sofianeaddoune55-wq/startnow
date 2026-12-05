@@ -175,7 +175,8 @@ label.lbl{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px;font
 // 0) الإعداد — ضع رابط مشروع Supabase ومفتاحه العام
 // ============================================================
 const SUPABASE_URL = 'https://poaxwsowadmgvyoqzsfl.supabase.co';          // من Project Settings > API
-const SUPABASE_ANON_KEY = 'sb_publishable_sB6UtVt5FRzTNCh_YbymOg_f4bTs_ys';                  // المفتاح العام anon فقط، لا تضع service_role أبداً
+const SUPABASE_ANON_KEY = 'sb_publishable_sB6UtVt5FRzTNCh_YbymOg_f4bTs_ys';
+const VAPID_PUBLIC_KEY = 'BOFOg_4g2FZSleeiZ53qLMkZzIX7q7XtkH1IHDmMwhGFzr44kL6ilpOMQSnXbVDKP2U-bcW1VOGP2vYi0SYOoSw'; // المفتاح العام لإشعارات Push (آمن للنشر)                  // المفتاح العام anon فقط، لا تضع service_role أبداً
 
 // ============================================================
 // 1) الترجمة — قاموس واحد T ودالة t()
@@ -399,6 +400,7 @@ function saveUser(){
   }
   sb.from('user_data').upsert({user_id: S.user.id, data: payload}).then(({error}) => {
     if (error) showToast(S.lang === 'ar' ? 'تعذّر حفظ البيانات على الخادم: ' + error.message : 'Could not save to server: ' + error.message);
+    else syncReminders();
   });
 }
 async function loadRemote(){
@@ -555,6 +557,51 @@ const toLocalInput = (ms) => { const d = new Date(ms); return `${d.getFullYear()
 const fmtWhen = (ms) => new Date(ms).toLocaleString(S.lang === 'ar' ? 'ar-DZ' : 'en-US', {weekday:'long', day:'numeric', month:'long', hour:'2-digit', minute:'2-digit'});
 
 // التذكيرات: تُفحص كل 30 ثانية وعند العودة للتطبيق (تعمل والتطبيق مفتوح أو عند فتحه بعد الموعد)
+// ============================================================
+// إشعارات Push: تعمل والتطبيق مغلق (تحتاج إعداد الخادم: setup.sql ودالة push)
+// ============================================================
+function urlB64ToUint8Array(b64){
+  const pad = '='.repeat((4 - b64.length % 4) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
+async function subscribePush(){
+  if (!S.user || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+  if (Notification.permission !== 'granted') return;
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub){
+    sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(VAPID_PUBLIC_KEY)});
+  }
+  const j = sub.toJSON();
+  await sb.from('push_subs').upsert(
+    {user_id: S.user.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth},
+    {onConflict: 'endpoint'}
+  );
+}
+// يرفع التذكيرات القادمة إلى الخادم ليرسلها حتى والتطبيق مغلق
+async function syncReminders(){
+  if (!S.user || !S.synced) return;
+  const now = Date.now(), today = dayKey(new Date());
+  const rows = [];
+  for (const x of S.tasks){
+    if (x.status === 'done') continue;
+    if (x.remindAt && !x.remindedAt && x.remindAt > now - 60000){
+      rows.push({user_id: S.user.id, task_id: x.id, body: x.text, fire_at: new Date(x.remindAt).toISOString(), daily: false});
+    }
+    if (x.remindTime && x.day === today && x.remindDay !== today){
+      const [h, m] = x.remindTime.split(':').map(Number);
+      const due = new Date(); due.setHours(h, m, 0, 0);
+      if (due.getTime() <= now) due.setDate(due.getDate() + 1);   // الوقت مضى اليوم: يبدأ من الغد
+      rows.push({user_id: S.user.id, task_id: x.id, body: x.text, fire_at: due.toISOString(), daily: true});
+    }
+  }
+  try {
+    await sb.from('reminders').delete().eq('user_id', S.user.id).is('sent_at', null);
+    if (rows.length) await sb.from('reminders').insert(rows);
+  } catch(e){}
+}
+
 function checkReminders(){
   if (!S.user) return;
   const now = Date.now(); const today = dayKey(new Date());
@@ -564,7 +611,7 @@ function checkReminders(){
   const fire = (x) => {
     showToast(t('reminderMsg') + x.text);
     if ('Notification' in window && Notification.permission === 'granted'){
-      try { new Notification('StartNow', {body: t('reminderMsg') + x.text, tag: x.id}); } catch(e){}
+      try { new Notification('StartNow', {body: t('reminderMsg') + x.text, tag: 'rem-' + x.id}); } catch(e){}
     }
   };
   for (const x of S.tasks){
@@ -1317,6 +1364,7 @@ async function onAction(a, id, v){
         if (!('Notification' in window)){ showToast(S.lang==='ar'?'المتصفح لا يدعم الإشعارات':'Notifications not supported'); return; }
         const perm = await Notification.requestPermission();
         S.notif = perm === 'granted';
+        if (S.notif) subscribePush().catch(() => {});
       } else S.notif = false;
       savePrefs(); render(); return;
     }
@@ -1557,6 +1605,8 @@ async function boot(){
       const j = await api('me');
       S.user = j.user;
       loadUser(); await loadRemote(); afterLogin();
+      if (S.notif) subscribePush().catch(() => {});
+      syncReminders();
       await loadQuotes();
       render();
     } catch(e){

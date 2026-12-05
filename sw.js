@@ -1,10 +1,28 @@
-// Service Worker بسيط: لا يخزّن طلبات Supabase، بل يمرّر كل الطلبات للشبكة مباشرة
-self.addEventListener('install', (e) => self.skipWaiting());
+// Service Worker: تثبيت التطبيق واستقبال الإشعارات حتى والتطبيق مغلق
+self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
-self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
-  );
+
+// لا نخزّن شيئاً مؤقتاً: كل طلب يذهب للشبكة كما هو
+self.addEventListener('fetch', () => {});
+
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) {}
+  const body = data.body || 'StartNow';
+  event.waitUntil(self.registration.showNotification('StartNow', {
+    body,
+    tag: data.tag || 'startnow',
+    icon: 'icon-192.png',
+    badge: 'icon-192.png',
+    renotify: true,
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (all.length) return all[0].focus();
+    return self.clients.openWindow('./');
+  })());
 });
