@@ -193,12 +193,15 @@ const T = {
   todayTasks:{ar:'مهام اليوم',en:"Today's tasks"},
   all:{ar:'الكل',en:'All'}, todo:{ar:'لم تبدأ',en:'To do'}, doing:{ar:'قيد التنفيذ',en:'In progress'}, doneF:{ar:'منجزة',en:'Done'},
   addTask:{ar:'مهمة جديدة',en:'New task'},
-  start5:{ar:'ابدأ 5 دقائق',en:'Start 5 min'},
+  start:{ar:'ابدأ',en:'Start'}, chooseDur:{ar:'اختر مدة المؤقّت',en:'Choose timer length'},
+  customDur:{ar:'مدة أخرى (دقائق، أو ساعة:دقيقة مثل 1:45)',en:'Other length (minutes, or hour:minute like 1:45)'},
+  badDur:{ar:'أدخل مدة صحيحة بين دقيقة و24 ساعة',en:'Enter a valid length between 1 minute and 24 hours'},
+  remindDaily:{ar:'تذكير يومي في الساعة',en:'Daily reminder at'}, remindDailyHint:{ar:'يعمل مع التكرار اليومي فقط',en:'Works with daily repeat only'},
   finish:{ar:'تم ✓',en:'Done ✓'},
   notStarted:{ar:'ما الذي يمنعك؟',en:'What is stopping you?'},
   edit:{ar:'تعديل',en:'Edit'}, del:{ar:'حذف',en:'Delete'}, undo:{ar:'تراجع',en:'Undo'},
   timerLeft:{ar:'الوقت المتبقي',en:'Time left'},
-  timerEnded:{ar:'انتهت الخمس دقائق. يمكنك المتابعة 10 دقائق أو التوقف بلا ذنب.',en:'Five minutes are up. Continue 10 more, or stop without guilt.'},
+  timerEnded:{ar:'انتهى الوقت. يمكنك المتابعة 10 دقائق أو التوقف بلا ذنب.',en:'Time is up. Continue 10 more, or stop without guilt.'},
   cont10:{ar:'تابع 10 دقائق',en:'Continue 10 min'}, stopHere:{ar:'أوقف هنا',en:'Stop here'},
   dayCloseT:{ar:'إغلاق اليوم 🌙',en:'Close the day 🌙'},
   dayCloseTxt:{ar:'بقيت مهام لم تُنجَز. ماذا نفعل بها؟',en:'Some tasks are still open. What should we do?'},
@@ -342,6 +345,8 @@ function sanitizeTask(x){
     estMin: (x.estMin !== null && x.estMin !== '' && isFinite(est) && est >= 1 && est <= 1440) ? Math.round(est) : null,
     remindAt: num(x.remindAt),
     remindedAt: num(x.remindedAt),
+    remindTime: typeof x.remindTime === 'string' && /^\d{2}:\d{2}$/.test(x.remindTime) ? x.remindTime : null,
+    remindDay: isKey(x.remindDay) ? x.remindDay : null,
     status: STATUSES.includes(x.status) ? x.status : 'todo',
     day: isKey(x.day) ? x.day : dayKey(new Date()),
     priority: PRIOS.includes(x.priority) ? x.priority : 'medium',
@@ -541,7 +546,7 @@ function forceLogout(){
 const findTask = (id) => S.tasks.find(x => x.id === id);
 
 function newTask(o){
-  return sanitizeTask({id:uid(), text:o.text, status:'todo', day:o.day, priority:o.priority || 'medium', recurring:o.recurring || null, created:Date.now(), estMin:o.estMin, remindAt:o.remindAt});
+  return sanitizeTask({id:uid(), text:o.text, status:'todo', day:o.day, priority:o.priority || 'medium', recurring:o.recurring || null, created:Date.now(), estMin:o.estMin, remindAt:o.remindAt, remindTime:o.remindTime});
 }
 
 // تحويل قيمة حقل datetime-local إلى توقيت (ms) محلي، أو null
@@ -552,13 +557,28 @@ const fmtWhen = (ms) => new Date(ms).toLocaleString(S.lang === 'ar' ? 'ar-DZ' : 
 // التذكيرات: تُفحص كل 30 ثانية وعند العودة للتطبيق (تعمل والتطبيق مفتوح أو عند فتحه بعد الموعد)
 function checkReminders(){
   if (!S.user) return;
-  const now = Date.now(); let changed = false;
+  const now = Date.now(); const today = dayKey(new Date());
+  const before = S.tasks.length;
+  ensureRecurring();                      // نسخ اليوم للمهام المتكررة إن تغيّر اليوم أثناء فتح التطبيق
+  let changed = S.tasks.length !== before;
+  const fire = (x) => {
+    showToast(t('reminderMsg') + x.text);
+    if ('Notification' in window && Notification.permission === 'granted'){
+      try { new Notification('StartNow', {body: t('reminderMsg') + x.text, tag: x.id}); } catch(e){}
+    }
+  };
   for (const x of S.tasks){
-    if (x.remindAt && !x.remindedAt && x.remindAt <= now && x.status !== 'done'){
-      x.remindedAt = now; changed = true;
-      showToast(t('reminderMsg') + x.text);
-      if ('Notification' in window && Notification.permission === 'granted'){
-        try { new Notification('StartNow', {body: t('reminderMsg') + x.text, tag: x.id}); } catch(e){}
+    if (x.status === 'done') continue;
+    // تذكير لمرة واحدة بتاريخ ووقت محددين
+    if (x.remindAt && !x.remindedAt && x.remindAt <= now){
+      x.remindedAt = now; changed = true; fire(x);
+    }
+    // تذكير يومي: مرة واحدة كل يوم بعد الساعة المحددة
+    if (x.remindTime && x.day === today && x.remindDay !== today){
+      const [h, m] = x.remindTime.split(':').map(Number);
+      const due = new Date(); due.setHours(h, m, 0, 0);
+      if (now >= due.getTime()){
+        x.remindDay = today; changed = true; fire(x);
       }
     }
   }
@@ -573,7 +593,7 @@ function ensureRecurring(){
     const isDue = x.recurring === 'daily' || (x.recurring === 'weekly' && new Date(x.created).getDay() === new Date().getDay());
     x.lastGen = today;
     if (isDue && !S.tasks.some(y => y.parent === x.id && y.day === today)){
-      const copy = newTask({text:x.text, day:today, priority:x.priority, estMin:x.estMin});
+      const copy = newTask({text:x.text, day:today, priority:x.priority, estMin:x.estMin, remindTime:x.remindTime});
       copy.parent = x.id;
       S.tasks.push(copy);
     }
@@ -624,14 +644,28 @@ function currentQuote(){
 // ============================================================
 // 7) المؤقّت (5 دقائق بطوابع زمنية) + الصوت والإشعار
 // ============================================================
-function startTimer(id){
+// المدة بالدقائق (1 إلى 1440)، والافتراضي 5 دقائق عند غياب قيمة صالحة
+function startTimer(id, min){
   const x = findTask(id); if (!x) return;
   if (S.timer) endTimer(false);
+  const mins = Math.max(1, Math.min(1440, Math.round(Number(min)) || 5));
   x.status = 'doing';
-  S.timer = {taskId:id, startedAt:Date.now(), end:Date.now() + 5*60000, ended:false};
-  try { S.audio = S.audio || new (window.AudioContext || window.webkitAudioContext)(); } catch(e){}
+  S.timer = {taskId:id, startedAt:Date.now(), end:Date.now() + mins*60000, ended:false, durMin:mins};
+  try {
+    S.audio = S.audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (S.audio.state === 'suspended') S.audio.resume();
+  } catch(e){}
   saveUser(); render();
 }
+// تحويل المدخل: "45" دقيقة، أو "1:45" ساعة ودقائق، مع دعم الأرقام العربية
+function parseDur(v){
+  const s = String(v || '').trim().replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660));
+  let m = s.match(/^(\d{1,2}):(\d{1,2})$/);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  if (/^\d{1,4}$/.test(s)) return Number(s);
+  return null;
+}
+function stopAlarm(){ clearInterval(S.alarmId); S.alarmId = null; }
 function endTimer(markDone){
   if (!S.timer) return;
   const el = Math.max(0, Date.now() - S.timer.startedAt);
@@ -643,28 +677,43 @@ function endTimer(markDone){
   const d = new Date();
   S.logs.push({type:'session', date:dayKey(d), hour:d.getHours(), barrier:null, durMs:el});
   S.timer = null;
+  stopAlarm();
   saveUser();
 }
 function continueTimer(){
   if (!S.timer) return;
+  stopAlarm();
   S.timer.end = Date.now() + 10*60000; S.timer.ended = false;
   render();
 }
+// عند انتهاء الوقت: نغمة متكررة + اهتزاز + إشعار حتى يضغط المستخدم
 function timerDone(){
   if (!S.timer || S.timer.ended) return;
   S.timer.ended = true;
   beep();
-  if (S.notif && 'Notification' in window && Notification.permission === 'granted'){
-    try { new Notification('StartNow', {body: t('timerEnded')}); } catch(e){}
+  stopAlarm();
+  S.alarmId = setInterval(beep, 3000);
+  if ('Notification' in window && Notification.permission === 'granted'){
+    try { new Notification('StartNow', {body: t('timerEnded'), tag: 'timer'}); } catch(e){}
   }
   render();
 }
+// نغمة من أربع نبرات
 function beep(){
   try {
+    if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 500]);
     if (!S.audio) return;
-    const o = S.audio.createOscillator(), g = S.audio.createGain();
-    o.connect(g); g.connect(S.audio.destination); o.frequency.value = 660; g.gain.value = .08;
-    o.start(); o.stop(S.audio.currentTime + .35);
+    if (S.audio.state === 'suspended') S.audio.resume();
+    [660, 880, 660, 1040].forEach((f, i) => {
+      const o = S.audio.createOscillator(), g = S.audio.createGain();
+      const t0 = S.audio.currentTime + i * 0.3;
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.3, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.26);
+      o.connect(g); g.connect(S.audio.destination);
+      o.start(t0); o.stop(t0 + 0.28);
+    });
   } catch(e){}
 }
 function tick(){
@@ -821,13 +870,14 @@ function renderTaskList(list){
           <span class="tag ${esc(x.priority)}">${esc(prioLabel(x.priority))}</span>
           ${x.estMin ? `<span>⏱ ${x.estMin} ${t('min')}</span>` : ''}
           ${x.remindAt ? `<span>🔔 ${esc(fmtWhen(x.remindAt))}${x.remindedAt ? ' ✓' : ''}</span>` : ''}
+          ${x.remindTime ? `<span>🔔 ${esc(x.remindTime)} ${S.lang==='ar' ? 'يومياً' : 'daily'}${x.remindDay === dayKey(new Date()) ? ' ✓' : ''}</span>` : ''}
           ${x.recurring || x.parent ? `<span>🔁</span>` : ''}
           ${x.status === 'doing' ? `<span>● ${t('doing')}</span>` : ''}
         </div>
         ${isTimer ? timerBlock() : ''}
         ${x.status !== 'done' && !isTimer ? `
         <div class="t-act">
-          <button class="pill sm" data-a="start" data-id="${esc(x.id)}">▶ ${t('start5')}</button>
+          <button class="pill sm" data-a="start" data-id="${esc(x.id)}">▶ ${t('start')}</button>
           <button class="pill sm" data-a="barrier" data-id="${esc(x.id)}">${t('notStarted')}</button>
         </div>` : ''}
         <div class="t-act">
@@ -1056,9 +1106,23 @@ function viewSheet(){
       <input name="estMin" type="number" min="1" max="1440" inputmode="numeric" placeholder="25" value="${x && x.estMin ? x.estMin : ''}">
       <label class="lbl">${t('remindLabel')}</label>
       <input name="remindAt" type="datetime-local" value="${x && x.remindAt ? toLocalInput(x.remindAt) : ''}">
+      <label class="lbl">${t('remindDaily')} <span class="muted small">(${t('remindDailyHint')})</span></label>
+      <input name="remindTime" type="time" value="${x && x.remindTime ? x.remindTime : ''}">
       ${x ? '' : `<input type="hidden" name="day" value="${esc(S.dayView || dayKey(new Date()))}">`}
       <div class="spacer"></div>
       <button class="btn" type="submit">${t('save')}</button>
+    </form>`;
+  } else if (s.kind === 'duration'){
+    const x = findTask(s.id);
+    const presets = [5, 10, 15, 20, 25, 30, 45, 60];
+    body = `<h3>${t('chooseDur')}</h3>
+    ${x ? `<div class="muted small" style="margin-bottom:10px">${esc(x.text)}</div>` : ''}
+    <div class="row" style="flex-wrap:wrap;gap:8px">${presets.map(m => `<button class="opt" style="flex:0 0 auto;width:auto" data-a="dur-pick" data-v="${m}" data-id="${esc(s.id)}">${m} ${t('min')}</button>`).join('')}</div>
+    <form data-f="dur" data-id="${esc(s.id)}" style="margin-top:14px">
+      <label class="lbl">${t('customDur')}</label>
+      <input name="custom" type="text" inputmode="numeric" placeholder="45" value="${x && x.estMin ? x.estMin : ''}">
+      <div class="spacer"></div>
+      <button class="btn green" type="submit">▶ ${t('start')}</button>
     </form>`;
   } else if (s.kind === 'barrier'){
     const x = findTask(s.id);
@@ -1066,7 +1130,7 @@ function viewSheet(){
     body = `<h3>${t('notStarted')}</h3><div class="muted small" style="margin-bottom:12px">${t('barrierHint')}</div>
       ${keys.map(k => `<button class="opt ${s.pick===k?'on':''}" data-a="barrier-pick" data-v="${k}">${t('b_'+k)}</button>`).join('')}
       ${s.pick ? `<div class="banner small" style="margin-top:8px">${t('r_'+s.pick)}</div>
-        <button class="btn green" data-a="barrier-start" data-id="${esc(x ? x.id : '')}">▶ ${t('start5')}</button>` : ''}`;
+        <button class="btn green" data-a="barrier-start" data-id="${esc(x ? x.id : '')}">▶ ${t('start')}</button>` : ''}`;
   } else if (s.kind === 'room-new'){
     body = `<h3>${t('createRoom')}</h3>
     <form data-f="room-new">
@@ -1216,7 +1280,8 @@ async function onAction(a, id, v){
       }
       saveUser(); render(); return;
     }
-    case 'start': startTimer(id); return;
+    case 'start': S.sheet = {kind:'duration', id}; render(); return;
+    case 'dur-pick': S.sheet = null; startTimer(id, Number(v)); return;
     case 'timer-done': { if (S.timer) endTimer(true); render(); return; }
     case 'timer-stop': { endTimer(false); render(); return; }
     case 'timer-cont': continueTimer(); return;
@@ -1228,8 +1293,8 @@ async function onAction(a, id, v){
         const d = new Date();
         S.logs.push({type:'barrier', date:dayKey(d), hour:d.getHours(), barrier:k, durMs:0});
       }
-      S.sheet = null;
-      startTimer(id);
+      S.sheet = {kind:'duration', id};
+      render();
       return;
     }
     case 'energy': S.energyLow = !S.energyLow; render(); return;
@@ -1376,6 +1441,8 @@ document.addEventListener('submit', async (e) => {
       const est = Number(fd.estMin);
       const estMin = (fd.estMin && isFinite(est) && est >= 1 && est <= 1440) ? Math.round(est) : null;
       const remindAt = parseRemind(fd.remindAt);
+      // التذكير اليومي يعمل مع التكرار اليومي فقط
+      const remindTime = (recurring === 'daily' && /^\d{2}:\d{2}$/.test(fd.remindTime || '')) ? fd.remindTime : null;
       if (remindAt && remindAt <= Date.now() - 60000 && !(f.dataset.id && findTask(f.dataset.id) && findTask(f.dataset.id).remindAt === remindAt)){
         showToast(t('pastRemind')); return;
       }
@@ -1386,12 +1453,18 @@ document.addEventListener('submit', async (e) => {
         if (x){
           x.text = sanitizeTask({text}).text; x.priority = priority; x.recurring = recurring; x.estMin = estMin;
           if (remindAt !== x.remindAt){ x.remindAt = remindAt; x.remindedAt = null; }
+          if (remindTime !== x.remindTime){ x.remindTime = remindTime; x.remindDay = null; }
         }
       } else {
-        const task = newTask({text, day: fd.day || dayKey(new Date()), priority, recurring, estMin, remindAt});
+        const task = newTask({text, day: fd.day || dayKey(new Date()), priority, recurring, estMin, remindAt, remindTime});
         if (task) S.tasks.push(task);
       }
       S.sheet = null; ensureRecurring(); saveUser(); render(); return;
+    }
+    if (kind === 'dur'){
+      const mins = parseDur(fd.custom);
+      if (!mins || mins < 1 || mins > 1440){ showToast(t('badDur')); return; }
+      S.sheet = null; startTimer(f.dataset.id, mins); return;
     }
     if (kind === 'barrier'){ return; }
     if (kind === 'room-new'){
