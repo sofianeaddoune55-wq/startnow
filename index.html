@@ -597,14 +597,17 @@ async function syncReminders(){
     }
   }
   // الأخطاء تظهر للمستخدم بدلاً من أن تُخفى
-  const fail = (msg) => showToast((S.lang === 'ar' ? 'تعذّر رفع التذكيرات للخادم: ' : 'Could not upload reminders: ') + msg);
+  const stamp = new Date().toLocaleTimeString('ar-DZ', {hour:'2-digit', minute:'2-digit'});
+  const setInfo = (msg) => { S.syncInfo = msg; if (!S.sheet) render(); };
+  const fail = (msg) => { showToast((S.lang === 'ar' ? 'تعذّر رفع التذكيرات للخادم: ' : 'Could not upload reminders: ') + msg); setInfo('⚠ ' + stamp + ' — ' + msg); };
   try {
     const del = await sb.from('reminders').delete().eq('user_id', S.user.id).is('sent_at', null);
-    if (del.error) return fail(del.error.message);
+    if (del.error) return fail('حذف: ' + del.error.message);
     if (rows.length){
       const ins = await sb.from('reminders').insert(rows);
-      if (ins.error) return fail(ins.error.message);
+      if (ins.error) return fail('إضافة: ' + ins.error.message);
     }
+    setInfo('✓ ' + stamp + ' — تم رفع ' + rows.length + ' تذكير للخادم');
   } catch(e){ fail(String(e && e.message || e)); }
 }
 
@@ -1070,6 +1073,7 @@ function viewTasks(){
   ${renderTaskList(list)}
   <button class="btn ghost" data-a="add-task" style="margin-bottom:18px">+ ${t('addTask')}</button>
   ${habitChart()}
+  ${S.syncInfo ? `<div class="small muted" style="margin:-6px 0 14px;word-break:break-word">${esc(S.syncInfo)}</div>` : ''}
   <div class="section-h"><h2>${t('insights')}</h2></div>
   <section class="card small">${insText}</section>`;
 }
