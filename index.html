@@ -400,7 +400,6 @@ function saveUser(){
   }
   sb.from('user_data').upsert({user_id: S.user.id, data: payload}).then(({error}) => {
     if (error) showToast(S.lang === 'ar' ? 'تعذّر حفظ البيانات على الخادم: ' + error.message : 'Could not save to server: ' + error.message);
-    else syncReminders();
   });
 }
 async function loadRemote(){
@@ -579,38 +578,6 @@ async function subscribePush(){
     {onConflict: 'endpoint'}
   );
 }
-// يرفع التذكيرات القادمة إلى الخادم ليرسلها حتى والتطبيق مغلق
-async function syncReminders(){
-  if (!S.user || !S.synced) return;
-  const now = Date.now(), today = dayKey(new Date());
-  const rows = [];
-  for (const x of S.tasks){
-    if (x.status === 'done') continue;
-    if (x.remindAt && !x.remindedAt && x.remindAt > now - 60000){
-      rows.push({user_id: S.user.id, task_id: x.id, body: x.text, fire_at: new Date(x.remindAt).toISOString(), daily: false});
-    }
-    if (x.remindTime && x.day === today && x.remindDay !== today){
-      const [h, m] = x.remindTime.split(':').map(Number);
-      const due = new Date(); due.setHours(h, m, 0, 0);
-      if (due.getTime() <= now) due.setDate(due.getDate() + 1);   // الوقت مضى اليوم: يبدأ من الغد
-      rows.push({user_id: S.user.id, task_id: x.id, body: x.text, fire_at: due.toISOString(), daily: true});
-    }
-  }
-  // الأخطاء تظهر للمستخدم بدلاً من أن تُخفى
-  const stamp = new Date().toLocaleTimeString('ar-DZ', {hour:'2-digit', minute:'2-digit'});
-  const setInfo = (msg) => { S.syncInfo = msg; if (!S.sheet) render(); };
-  const fail = (msg) => { showToast((S.lang === 'ar' ? 'تعذّر رفع التذكيرات للخادم: ' : 'Could not upload reminders: ') + msg); setInfo('⚠ ' + stamp + ' — ' + msg); };
-  try {
-    const del = await sb.from('reminders').delete().eq('user_id', S.user.id).is('sent_at', null);
-    if (del.error) return fail('حذف: ' + del.error.message);
-    if (rows.length){
-      const ins = await sb.from('reminders').insert(rows);
-      if (ins.error) return fail('إضافة: ' + ins.error.message);
-    }
-    setInfo('✓ ' + stamp + ' — تم رفع ' + rows.length + ' تذكير للخادم');
-  } catch(e){ fail(String(e && e.message || e)); }
-}
-
 function checkReminders(){
   if (!S.user) return;
   const now = Date.now(); const today = dayKey(new Date());
@@ -1616,7 +1583,6 @@ async function boot(){
       S.user = j.user;
       loadUser(); await loadRemote(); afterLogin();
       if (S.notif) subscribePush().catch(() => {});
-      syncReminders();
       await loadQuotes();
       render();
     } catch(e){
