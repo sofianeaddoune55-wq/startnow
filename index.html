@@ -596,10 +596,16 @@ async function syncReminders(){
       rows.push({user_id: S.user.id, task_id: x.id, body: x.text, fire_at: due.toISOString(), daily: true});
     }
   }
+  // الأخطاء تظهر للمستخدم بدلاً من أن تُخفى
+  const fail = (msg) => showToast((S.lang === 'ar' ? 'تعذّر رفع التذكيرات للخادم: ' : 'Could not upload reminders: ') + msg);
   try {
-    await sb.from('reminders').delete().eq('user_id', S.user.id).is('sent_at', null);
-    if (rows.length) await sb.from('reminders').insert(rows);
-  } catch(e){}
+    const del = await sb.from('reminders').delete().eq('user_id', S.user.id).is('sent_at', null);
+    if (del.error) return fail(del.error.message);
+    if (rows.length){
+      const ins = await sb.from('reminders').insert(rows);
+      if (ins.error) return fail(ins.error.message);
+    }
+  } catch(e){ fail(String(e && e.message || e)); }
 }
 
 function checkReminders(){
